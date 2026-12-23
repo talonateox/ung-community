@@ -1,82 +1,155 @@
-import hashlib, json, os, re, sys, zipfile
+#!/usr/bin/env python3
+import hashlib
+import json
+import os
+import re
+import sys
+import zipfile
+from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
-MAPS, DIST = Path("maps"), Path("published")
-MAP_GLOB = "*.ungm"
+MAPS = Path("maps")
+PUBLISHED = Path("published")
+INDEX = Path("index.json")
 BASE_URL = os.environ.get("BASE_URL", "").rstrip("/")
-FOLDER = re.compile(r"^(\d{15,}) (.+)$")
 
-def read_meta(folder):
-    meta = {}
-    for path in sorted(folder.glob(MAP_GLOB)):
-        for line in path.read_text(encoding="utf-8-sig").splitlines():
-            key, sep, value = line.partition(":")
-            key = key.strip().lower()
-            if sep and key in ("title", "artist", "mapper", "cover"):
-                meta.setdefault(key, value.strip())
-    return meta
+class MapError(Exception):
+    pass
 
+@dataclass(frozen=True)
+class Metadata:
+    title: str
+    artist: str
+    mapper: str
+    audio: str
+    cover: str | None = None
 
-def files_in(folder):
-    found = [(p.relative_to(folder).as_posix(), p)
-             for p in folder.rglob("*") if p.is_file() and not p.is_symlink()]
-    return sorted(found, key=lambda f: f[0].encode())
+    @classmethod
+    def parse(cls, text):
+        values, inside = {}, False
+        for line in map(str.strip, text.splitlines()):
+            if line == "metadata start":
+                inside = True
+            elif line == "metadata end":
+                break
+            elif inside and ":" in line:
+                key, value = line.split(":", 1)
+                values[key.strip()] = value.strip()
+        else:
+            raise MapError("missing 'metadata end'")
 
+        missing = [k for k in ("title", "artist", "mapper", "audio") if not values.get(k)]
+        if missing:
+            raise MapError(f"missing metadata: {', '.join(missing)}")
 
-def content_hash(files, cover):
-    h = hashlib.sha256()
-    for rel, path in files:
-        if rel == cover:
-            continue
-        data = path.read_bytes()
-        h.update(rel.encode() + b"\0" + len(data).to_bytes(8, "little") + data)
-    return h.hexdigest()
+        return cls(values["title"], values["artist"], values["mapper"],
+                   values["audio"], values.get("cover") or None)
 
+class MapFolder:
+    NAME = re.compile(r"^(\d{15,}) .+$")
 
-def write_zip(target, files):
-    with zipfile.ZipFile(target, "w") as z:
-        for rel, path in files:
-            info = zipfile.ZipInfo(rel, date_time=(1980, 1, 1, 0, 0, 0))
-            info.external_attr = 0o644 << 16
-            z.writestr(info, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+    def __init__(self, path, map_id):
+        self.path = path
+        self.id = map_id
 
-def main():
-    DIST.mkdir(exist_ok=True)
-    entries, seen = [], set()
-    for folder in sorted(p for p in MAPS.iterdir() if p.is_dir()):
-        match = FOLDER.match(folder.name)
+    @cached_property
+    def files(self):
+        found = {p.relative_to(self.path).as_posix(): p
+                 for p in self.path.rglob("*")
+                 if p.is_file() and not p.is_symlink()}
+        return dict(sorted(found.items(), key=lambda item: item[0].encode()))
+
+    @cached_property
+    def metadata(self):
+        found = []
+        for path in self.files.values():
+            with path.open("rb") as f:
+                head = f.read(64).removeprefix(b"\xef\xbb\xbf").lstrip()
+            if head.startswith(b"metadata start"):
+                found.append(path)
+        if len(found) != 1:
+            raise MapError(f"expected 1 map file, found {len(found)}")
+
+        meta = Metadata.parse(found[0].read_text(encoding="utf-8-sig"))
+        for name in (meta.audio, meta.cover):
+            if name and name not in self.files:
+                raise MapError(f"file not found: {name}")
+        return meta
+
+    def content_hash(self):
+        digest = hashlib.sha256()
+        for name, path in self.files.items():
+            if name == self.metadata.cover:
+                continue
+            data = path.read_bytes()
+            digest.update(name.encode() + b"\0" + len(data).to_bytes(8, "little") + data)
+        return digest.hexdigest()
+
+    def write_zip(self, target):
+        with zipfile.ZipFile(target, "w") as archive:
+            for name, path in self.files.items():
+                info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+                info.external_attr = 0o644 << 16
+                archive.writestr(info, path.read_bytes(),
+                                 compress_type=zipfile.ZIP_DEFLATED)
+
+class Publisher:
+    def __init__(self):
+        self.entries = {}
+        self.errors = []
+
+    def run(self):
+        PUBLISHED.mkdir(exist_ok=True)
+        for path in sorted(p for p in MAPS.iterdir() if p.is_dir()):
+            try:
+                self.publish(path)
+            except (MapError, UnicodeDecodeError) as error:
+                self.errors.append(f"{path.name}: {error}")
+
+        if self.errors:
+            sys.exit("\n".join(self.errors))
+
+        self.remove_stale()
+        self.write_index()
+
+    def publish(self, path):
+        match = MapFolder.NAME.match(path.name)
         if not match:
-            print(f"skipping (no ID): {folder.name}", file=sys.stderr)
-            continue
-        map_id, label = match.groups()
-        if map_id in seen:
-            sys.exit(f"duplicate ID: {map_id}")
-        seen.add(map_id)
-        if not any(folder.glob(MAP_GLOB)):
-            sys.exit(f"no {MAP_GLOB} file in {folder.name}")
+            print(f"skipping (no ID): {path.name}", file=sys.stderr)
+            return
 
-        meta, files = read_meta(folder), files_in(folder)
-        write_zip(DIST / f"{map_id}.zip", files)
+        folder = MapFolder(path, match[1])
+        if folder.id in self.entries:
+            raise MapError(f"duplicate ID {folder.id}")
 
-        entries.append({
-            "id": map_id,
-            "title": meta.get("title", label),
-            "artist": meta.get("artist", ""),
-            "mapper": meta.get("mapper", ""),
-            "hash": content_hash(files, meta.get("cover")),
-            "url": f"{BASE_URL}/published/{map_id}.zip",
-            "size": (DIST / f"{map_id}.zip").stat().st_size,
-        })
+        meta = folder.metadata
+        target = PUBLISHED / f"{folder.id}.zip"
+        folder.write_zip(target)
 
-    for old in DIST.glob("*.zip"):
-        if old.stem not in seen:
-            old.unlink()
+        self.entries[folder.id] = {
+            "id": folder.id,
+            "title": meta.title,
+            "artist": meta.artist,
+            "mapper": meta.mapper,
+            "hash": folder.content_hash(),
+            "url": f"{BASE_URL}/{target.as_posix()}",
+            "size": target.stat().st_size,
+        }
 
-    entries.sort(key=lambda e: int(e["id"]), reverse=True)
-    Path("index.json").write_text(
-        json.dumps({"version": 1, "maps": entries}, indent=2, ensure_ascii=False),
-        encoding="utf-8")
-    print(f"indexed {len(entries)} maps")
+    def remove_stale(self):
+        for archive in PUBLISHED.glob("*.zip"):
+            if archive.stem not in self.entries:
+                archive.unlink()
+
+    def write_index(self):
+        newest_first = sorted(self.entries.values(),
+                              key=lambda e: int(e["id"]), reverse=True)
+        INDEX.write_text(
+            json.dumps({"version": 1, "maps": newest_first}, indent=2, ensure_ascii=False),
+            encoding="utf-8")
+        print(f"indexed {len(newest_first)} maps")
+
 
 if __name__ == "__main__":
-    main()
+    Publisher().run()
