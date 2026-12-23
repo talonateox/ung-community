@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "maps": [
+    {
+      "id": "129326311192682139",
+      "title": "Definition of a Rap Flow",
+      "artist": "A-F-R-O",
+      "mapper": "daikirai",
+      "hash": "0e52ae9d0f45d661b530fe3dc9d841001f732f49a90a8c2236f722075687d54f",
+      "url": "https://talonateox.github.io/ung-community/published/129326311192682139.zip",
+      "size": 3773317
+    },
+    {
+      "id": "129275334909523307",
+      "title": "quaver",
+      "artist": "dj TAKA",
+      "mapper": "daikirai",
+      "hash": "30b5ca21291da8be2a04044d97267f93171ee2a51a4cbff4a7e88bd988d339aa",
+      "url": "https://talonateox.github.io/ung-community/published/129275334909523307.zip",
+      "size": 1596527
+    },
+    {
+      "id": "129274422925219015",
+      "title": "RTRT",
+      "artist": "Mili",
+      "mapper": "daikirai",
+      "hash": "95b2b018a7638095278a1c6501c876dcc3e89e1b5a7230fbf7a48e157185df78",
+      "url": "https://talonateox.github.io/ung-community/published/129274422925219015.zip",
+      "size": 5148011
+    }
+  ]
+}
