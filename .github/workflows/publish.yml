@@ -1,7 +1,7 @@
 name: publish
 on:
   push:
-    branches: [main]
+    branches: [master]
     paths: ['maps/**', 'build_index.py', '.github/workflows/publish.yml']
   workflow_dispatch:
 permissions:
@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: github-pages
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Assign IDs
         run: |
@@ -43,7 +43,7 @@ jobs:
           mkdir _site
           cp -r published index.json _site/
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
-      - uses: actions/deploy-pages@v4
+      - uses: actions/deploy-pages@v5
