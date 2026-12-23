@@ -6,7 +6,6 @@ MAP_GLOB = "*.ungm"
 BASE_URL = os.environ.get("BASE_URL", "").rstrip("/")
 FOLDER = re.compile(r"^(\d{15,}) (.+)$")
 
-
 def read_meta(folder):
     meta = {}
     for path in sorted(folder.glob(MAP_GLOB)):
@@ -19,7 +18,6 @@ def read_meta(folder):
 
 
 def files_in(folder):
-    """(relative path, full path), sorted by the path's UTF-8 bytes."""
     found = [(p.relative_to(folder).as_posix(), p)
              for p in folder.rglob("*") if p.is_file() and not p.is_symlink()]
     return sorted(found, key=lambda f: f[0].encode())
